@@ -66,6 +66,21 @@
     .recon-warn{font-size:13px;color:var(--wine);line-height:1.7;margin-top:8px;}
     select{width:100%;font-size:16px;padding:10px;border-radius:8px;border:0.5px solid var(--line);background:#fff;margin-top:8px;}
     .subnote{font-size:12px;color:var(--body-text);border-left:2px solid var(--orange);padding-left:10px;margin-top:6px;margin-bottom:8px;font-style:italic;}
+    /* 報表分頁（2026/12/6） */
+    .picker{display:flex;gap:8px;align-items:center;}
+    .picker select{margin-top:0;flex:1;min-width:0;height:44px;}
+    .pk-btn{width:44px;height:44px;flex:none;border:0.5px solid var(--line);border-radius:8px;background:#fff;font-size:20px;line-height:1;color:var(--ink);cursor:pointer;padding:0;}
+    .pk-btn:disabled{color:#C2C6CD;cursor:default;}
+    .rp-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+    .rp-row .card{padding:12px 10px;}
+    .rp-row .picker{gap:6px;}
+    .rp-row .pk-btn{width:30px;height:40px;font-size:18px;}
+    .rp-row .picker select{-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center;padding:8px 2px;font-size:14px;height:40px;}
+    .rp-card{transition:border-color .2s;}
+    .rp-card.on{border:1px solid var(--ink);}
+    .rp-status{font-size:13px;color:var(--sub);margin:0 2px 10px;min-height:18px;}
+    .rp-view{background:#fff;border:0.5px solid var(--line);border-radius:var(--radius);overflow:hidden;margin-bottom:14px;}
+    .rp-view iframe{width:100%;border:0;display:block;height:480px;}
   </style>
 </head>
 <body>
@@ -181,6 +196,12 @@ async function flushQueue(){
 window.addEventListener('load', () => setTimeout(flushQueue, 500));
 window.addEventListener('online', flushQueue);
 
+function pickerHtml(kind){
+  return `<div class="picker"><button class="pk-btn" id="rpPrev-${kind}" onclick="rpStep('${kind}',-1)" aria-label="上一份">‹</button>`+
+    `<select id="rpSel-${kind}" onchange="rpShow('${kind}')"></select>`+
+    `<button class="pk-btn" id="rpNext-${kind}" onclick="rpStep('${kind}',1)" aria-label="下一份">›</button></div>`;
+}
+
 function chipGroup(name, options, extraClass){
   return options.map(o => `<div class="chip" data-group="${name}" data-value="${o}">${o}</div>`).join('');
 }
@@ -202,7 +223,8 @@ const TABS = [
   {id:'special', label:'特殊', group:'daily'},
   {id:'inbody', label:'InBody', group:'periodic'},
   {id:'note', label:'感言', group:'periodic'},
-  {id:'recon', label:'對帳', group:'periodic'}
+  {id:'recon', label:'對帳', group:'periodic'},
+  {id:'reports', label:'報表', group:'periodic'}
 ];
 
 // 每日會用到的放前面，季度/不定期才需要的（InBody、感言）另外分一組，避免每次打開都要滑過去找
@@ -440,6 +462,25 @@ const panelsHtml = `
     <button class="submit" onclick="reconAdjust()">記錄調整</button>
   </div>
 </div>
+<!-- 報表 -->
+<div class="panel" id="panel-reports">
+  <div class="card rp-card" id="rpCard-monthly">
+    <h3>月報</h3>
+    ${pickerHtml('monthly')}
+  </div>
+  <div class="rp-row">
+    <div class="card rp-card" id="rpCard-quarterly">
+      <h3>季報</h3>
+      ${pickerHtml('quarterly')}
+    </div>
+    <div class="card rp-card" id="rpCard-yearly">
+      <h3>年報</h3>
+      ${pickerHtml('yearly')}
+    </div>
+  </div>
+  <div class="rp-status" id="rpStatus"></div>
+  <div class="rp-view"><iframe id="rpFrame" title="報表" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe></div>
+</div>
 `;
 document.getElementById('panels').innerHTML = panelsHtml;
 document.getElementById('moneyCatGrid').innerHTML = chipGroup('moneyCat', EXPENSE_CATS);
@@ -471,6 +512,7 @@ document.querySelectorAll('.tab-btn').forEach(btn=>{
     btn.classList.add('active');
     document.getElementById('panel-'+btn.dataset.tab).classList.add('active');
     if(btn.dataset.tab === 'cash') loadCashSummary();
+    if(btn.dataset.tab === 'reports') loadReports();
   });
 });
 
@@ -842,6 +884,74 @@ function submitNote(){
     document.getElementById('noteText').value='';
   }).addReflection(text, getDate('noteDate'), type);
 }
+
+// ===================== 報表 =====================
+// 三個選單（月報／季報／年報），左右箭頭切換；下方用 iframe 顯示選到的那份，不離開這個網頁
+const RP_KINDS = ['monthly','quarterly','yearly'];
+const RP_EMPTY = { monthly:'還沒有月報', quarterly:'尚無季報', yearly:'尚無年報' };
+let RP = null, rpLoading = false, rpSeq = 0;
+const rpCache = {};
+function rpStatus(msg){ document.getElementById('rpStatus').textContent = msg || ''; }
+
+function loadReports(force){
+  if((RP && !force) || rpLoading) return;
+  rpLoading = true; rpStatus('讀取報表清單…');
+  RUN().withSuccessHandler(r=>{
+    rpLoading = false; RP = r; rpStatus('');
+    RP_KINDS.forEach(rpFill);
+    const first = RP_KINDS.find(k => RP[k].length);
+    if(first) rpShow(first); else rpStatus('還沒有任何報表');
+  }).withFailureHandler(e=>{ rpLoading = false; rpStatus('讀取失敗：' + (e && e.message || e) + '（切換分頁再回來可重試）'); }).listReports();
+}
+
+function rpFill(kind){
+  const sel = document.getElementById('rpSel-'+kind), list = RP[kind];
+  sel.innerHTML = list.length ? list.map((x,i)=>`<option value="${i}">${x.label}</option>`).join('') : `<option>${RP_EMPTY[kind]}</option>`;
+  sel.disabled = !list.length;
+  if(list.length) sel.selectedIndex = list.length - 1; // 預設最新一份
+  rpArrows(kind);
+}
+
+function rpArrows(kind){
+  const sel = document.getElementById('rpSel-'+kind), n = RP ? RP[kind].length : 0;
+  document.getElementById('rpPrev-'+kind).disabled = !n || sel.selectedIndex <= 0;
+  document.getElementById('rpNext-'+kind).disabled = !n || sel.selectedIndex >= n - 1;
+}
+
+function rpStep(kind, d){
+  const sel = document.getElementById('rpSel-'+kind);
+  const i = sel.selectedIndex + d;
+  if(!RP || i < 0 || i >= RP[kind].length) return;
+  sel.selectedIndex = i; rpShow(kind);
+}
+
+function rpShow(kind){
+  if(!RP || !RP[kind].length) return;
+  const item = RP[kind][document.getElementById('rpSel-'+kind).selectedIndex];
+  RP_KINDS.forEach(k => document.getElementById('rpCard-'+k).classList.toggle('on', k === kind));
+  rpArrows(kind);
+  const seq = ++rpSeq;
+  if(rpCache[item.id]){ rpRender(rpCache[item.id]); rpStatus(''); return; }
+  rpStatus('讀取 ' + item.label + '…');
+  RUN().withSuccessHandler(r=>{
+    rpCache[item.id] = r.html;
+    if(seq === rpSeq){ rpRender(r.html); rpStatus(''); }
+  }).withFailureHandler(e=>{ if(seq === rpSeq) rpStatus('讀取失敗：' + (e && e.message || e)); }).getReportHtml(item.id);
+}
+
+// 報表裡加一小段：把內容高度告訴外層，iframe 就能撐到完整高度、不出現第二條捲軸；連結開新分頁
+function rpRender(html){
+  const inject = '<base target="_blank"><script>(function(){function s(){parent.postMessage({rpHeight:Math.ceil(document.documentElement.scrollHeight)},"*");}'+
+    'addEventListener("load",s);addEventListener("resize",s);setTimeout(s,300);setTimeout(s,1500);'+
+    'if(window.ResizeObserver)new ResizeObserver(s).observe(document.documentElement);})();<\/script>';
+  const frame = document.getElementById('rpFrame');
+  frame.style.height = '480px';
+  frame.srcdoc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + inject) : inject + html;
+}
+window.addEventListener('message', e=>{
+  const frame = document.getElementById('rpFrame');
+  if(frame && e.source === frame.contentWindow && e.data && e.data.rpHeight) frame.style.height = Math.max(200, e.data.rpHeight) + 'px';
+});
 }catch(e){alert('ERR:'+e.message+' | '+e.stack);}
 
 </script>
