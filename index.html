@@ -430,13 +430,6 @@ const panelsHtml = `
     <div id="reconPreviewOut"></div>
   </div>
   <div class="card">
-    <h3>結算月結</h3>
-    <p class="recon-msg">把某個月底的持倉與現金存成一期月結，之後的重算從這裡開始。已存在就覆蓋。</p>
-    <input type="month" id="closeMonth">
-    <button class="submit" onclick="reconClose()">結算這個月</button>
-    <div id="reconCloseOut"></div>
-  </div>
-  <div class="card">
     <h3>重新產生月報</h3>
     <p class="recon-msg">月初補完帳後按這裡：會重新結算該月月結，並覆蓋 Drive 上同名的月報。</p>
     <input type="month" id="reportMonth">
@@ -501,7 +494,6 @@ document.getElementById('moneyCatGrid').innerHTML = chipGroup('moneyCat', EXPENS
   });
   const d = new Date(); d.setDate(0); // 上個月
   const lastYm = d.toLocaleDateString('sv-SE').slice(0,7);
-  document.getElementById('closeMonth').value = lastYm;
   document.getElementById('fromMonth').value = lastYm;
   document.getElementById('reportMonth').value = lastYm;
 })();
@@ -754,15 +746,6 @@ function reconApply(){
   RUN().withSuccessHandler(r=>{
     document.getElementById('reconPreviewOut').innerHTML = '<p class="recon-msg">✔ 已寫入投資持倉與現金總覽。</p>' + issuesHtml(r.issues);
   }).withFailureHandler(fail('reconPreviewOut')).applyRecalc();
-}
-function reconClose(){
-  const ym = document.getElementById('closeMonth').value.replace('-','');
-  if(!ym){ toast('選一個月份'); return; }
-  if(!confirm('要把 ' + ym.slice(0,4) + ' 年 ' + Number(ym.slice(4)) + ' 月底存成月結嗎？已存在的會被覆蓋。')) return;
-  busy('reconCloseOut');
-  RUN().withSuccessHandler(r=>{
-    document.getElementById('reconCloseOut').innerHTML = '<p class="recon-msg">✔ 已存 ' + r.date + ' 月結：台幣 ' + fmt(r.cash.TWD) + '、美元 ' + fmt(r.cash.USD) + '、持倉 ' + r.holdings + ' 檔</p>' + issuesHtml(r.issues);
-  }).withFailureHandler(fail('reconCloseOut')).closeMonth(ym);
 }
 function reconFrom(apply){
   const ym = document.getElementById('fromMonth').value.replace('-','');
