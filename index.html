@@ -73,6 +73,10 @@
     .recon-warn{font-size:13px;color:var(--wine);line-height:1.7;margin-top:8px;}
     select{width:100%;font-size:16px;padding:10px;border-radius:8px;border:0.5px solid var(--line);background:#fff;margin-top:8px;}
     .subnote{font-size:12px;color:var(--body-text);border-left:2px solid var(--orange);padding-left:10px;margin-top:6px;margin-bottom:8px;font-style:italic;}
+    /* 現金頁三選一（2026/12/6） */
+    .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:#fff;border:0.5px solid var(--line);border-radius:var(--radius);padding:4px;margin-bottom:14px;}
+    .seg-btn{border:0;background:transparent;border-radius:8px;padding:10px 0;font-size:15px;color:var(--body-text);cursor:pointer;font-family:inherit;}
+    .seg-btn.on{background:var(--orange);color:#fff;font-weight:600;}
     /* 報表分頁（2026/12/6） */
     .picker{display:flex;gap:8px;align-items:center;}
     .picker select{margin-top:0;flex:1;min-width:0;height:44px;}
@@ -83,7 +87,7 @@
     .rp-row .picker{gap:6px;}
     .rp-row .pk-btn{width:30px;height:40px;font-size:18px;}
     .rp-row .picker select{-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center;padding:8px 2px;font-size:14px;height:40px;}
-    .rp-card{transition:border-color .2s;}
+    .rp-card{transition:border-color .2s;cursor:pointer;}
     .rp-card.on{border:1px solid var(--ink);}
     .rp-status{font-size:13px;color:var(--sub);margin:0 2px 10px;min-height:18px;}
     .rp-view{background:#fff;border:0.5px solid var(--line);border-radius:var(--radius);overflow:hidden;margin-bottom:14px;}
@@ -129,7 +133,7 @@ function toast(msg, sticky){
 // - 在 GitHub Pages（有 window.REPORT_API_URL）：fetch 到 Apps Script 的 doPost，帶通關密碼
 // - 記帳類功能：先顯示「送出中…」；寫入前先存進手機（localStorage），後台確認寫入才刪掉，
 //   網路斷掉或送出途中關掉網頁，下次打開會自動補送；每筆有編號，後台不會重複記。
-const WRITE_FNS = ['addTransaction','addForexExchange','addInvestmentTx','addSymbol','addFixedDeposit','updateForeignCash',
+const WRITE_FNS = ['addLoan','addTransaction','addForexExchange','addInvestmentTx','addSymbol','addFixedDeposit','updateForeignCash',
   'addWeight','addGym','addReflection','addInBody','addGrowth','addSpecial','addAdjustment'];
 const API_URL = window.REPORT_API_URL || '';
 const QUEUE_KEY = 'reportPendingV1', TOKEN_KEY = 'reportApiToken';
@@ -252,10 +256,9 @@ const panelsHtml = `
   </div>
   <div class="card">
     <h3>類型</h3>
-    <div class="grid">
+    <div class="grid two">
       <div class="chip" data-group="type" data-value="收入">收入</div>
       <div class="chip" data-group="type" data-value="支出">支出</div>
-      <div class="chip" data-group="type" data-value="換匯">換匯</div>
     </div>
   </div>
   <div class="card" id="moneyCatCard">
@@ -272,7 +275,6 @@ const panelsHtml = `
   <div class="card">
     <h3>金額</h3>
     <input type="number" inputmode="decimal" class="amount-input" id="moneyAmount" placeholder="0">
-    <input type="number" inputmode="decimal" id="moneyUsd" placeholder="拿到的美金（換匯必填）" style="display:none;">
     <input type="text" id="moneyNote" placeholder="備註（選填）">
     <button class="submit" onclick="submitMoney()">記一筆</button>
   </div>
@@ -321,9 +323,22 @@ const panelsHtml = `
       <div class="cash-box total"><div class="lbl">總額（台幣）</div><div class="val" id="cashTotal">讀取中</div><div class="sub" id="cashTotalSub"></div></div>
     </div>
     <div class="recon-msg" id="cashDetail"></div>
-    <p class="subnote">台幣是扣掉信用卡未繳後的淨現金。記錯帳就到試算表改那一列，再到「對帳」頁按重算。</p>
+    <p class="subnote">台幣是扣掉信用卡未繳後的淨現金（借出去還沒收回的錢也算在內）。記錯帳就到試算表改那一列，再到「對帳」頁按重算。</p>
   </div>
-  <div class="card">
+  <div class="seg" id="cashSeg">
+    <button class="seg-btn on" data-form="forex" onclick="cashForm('forex')">換匯</button>
+    <button class="seg-btn" data-form="deposit" onclick="cashForm('deposit')">定存</button>
+    <button class="seg-btn" data-form="loan" onclick="cashForm('loan')">借還款</button>
+  </div>
+  <div class="card cash-form" id="cashForm-forex">
+    <h3>換匯（台幣換美金）</h3>
+    ${dateField('forexDate')}
+    <input type="number" inputmode="decimal" id="forexTwd" placeholder="付出的台幣">
+    <input type="number" inputmode="decimal" id="forexUsd" placeholder="拿到的美金（實際入帳，扣完手續費）">
+    <input type="text" id="forexNote" placeholder="備註（選填）">
+    <button class="submit" onclick="submitForex()">記錄</button>
+  </div>
+  <div class="card cash-form" id="cashForm-deposit" style="display:none;">
     <h3>定存</h3>
     ${dateField('depositDate')}
     <div class="grid two" style="margin-top:8px;">${chipGroup('depositKind', ['存入','到期'])}</div>
@@ -331,6 +346,16 @@ const panelsHtml = `
     <input type="text" id="depositNote" placeholder="備註（選填，例如銀行/期限）">
     <button class="submit" onclick="submitDeposit()">記錄</button>
     <p class="subnote">存入：本金從台幣移到定存。到期：本金從定存移回台幣。利息請另外在收支記一筆收入。</p>
+  </div>
+  <div class="card cash-form" id="cashForm-loan" style="display:none;">
+    <h3>借還款</h3>
+    ${dateField('loanDate')}
+    <div class="grid two" style="margin-top:8px;">${chipGroup('loanKind', ['借出','借入','收款','還款'])}</div>
+    <input type="text" id="loanPerson" placeholder="對象（借給誰／跟誰借）">
+    <input type="number" inputmode="decimal" id="loanAmount" placeholder="金額（台幣）">
+    <input type="text" id="loanNote" placeholder="備註（選填）">
+    <button class="submit" onclick="submitLoan()">記錄</button>
+    <p class="subnote">借出：借錢給別人。收款：別人還你錢。借入：跟別人借錢。還款：你還別人錢。借出去的錢仍算在台幣現金裡，所以這裡記了不會改變上面的台幣數字。</p>
   </div>
 </div>
 
@@ -464,16 +489,16 @@ const panelsHtml = `
 </div>
 <!-- 報表 -->
 <div class="panel" id="panel-reports">
-  <div class="card rp-card" id="rpCard-monthly">
+  <div class="card rp-card" id="rpCard-monthly" onclick="rpActivate('monthly')">
     <h3>月報</h3>
     ${pickerHtml('monthly')}
   </div>
   <div class="rp-row">
-    <div class="card rp-card" id="rpCard-quarterly">
+    <div class="card rp-card" id="rpCard-quarterly" onclick="rpActivate('quarterly')">
       <h3>季報</h3>
       ${pickerHtml('quarterly')}
     </div>
-    <div class="card rp-card" id="rpCard-yearly">
+    <div class="card rp-card" id="rpCard-yearly" onclick="rpActivate('yearly')">
       <h3>年報</h3>
       ${pickerHtml('yearly')}
     </div>
@@ -488,7 +513,7 @@ document.getElementById('moneyCatGrid').innerHTML = chipGroup('moneyCat', EXPENS
 // 所有日期欄位預設今天，之後可以自己改成過去的日期
 (function initDates(){
   const todayStr = new Date().toLocaleDateString('sv-SE'); // yyyy-MM-dd
-  ['moneyDate','investDate','depositDate','adjDate','bodyDate','ibDate','growthDate','specialDate','noteDate'].forEach(id=>{
+  ['moneyDate','investDate','forexDate','depositDate','loanDate','adjDate','bodyDate','ibDate','growthDate','specialDate','noteDate'].forEach(id=>{
     const el = document.getElementById(id);
     if(el) el.value = todayStr;
   });
@@ -574,11 +599,8 @@ document.addEventListener('click', (e)=>{
 
   // 收支類型切換時，改變分類清單 & 顯示獨秀選項
 if(group === 'type'){
-  const isForex = chip.dataset.value === '換匯';
   const isIncome = chip.dataset.value === '收入';
-  document.getElementById('moneyCatCard').style.display = isForex ? 'none' : 'block';
-  document.getElementById('moneyUsd').style.display = isForex ? 'block' : 'none';
-  if(!isForex) document.getElementById('moneyCatGrid').innerHTML = chipGroup('moneyCat', isIncome ? INCOME_CATS : EXPENSE_CATS);
+  document.getElementById('moneyCatGrid').innerHTML = chipGroup('moneyCat', isIncome ? INCOME_CATS : EXPENSE_CATS);
   document.getElementById('selfEarnedCard').style.display = 'none';
   if(isIncome) chip.classList.add('income'); else chip.classList.remove('income');
   }
@@ -620,17 +642,6 @@ function submitMoney(){
   const type = selectedValue('type');
   const amount = document.getElementById('moneyAmount').value;
   const note = document.getElementById('moneyNote').value;
-  if(type === '換匯'){
-  const usd = document.getElementById('moneyUsd').value;
-  if(!amount || !usd){ toast('請填付出的台幣和拿到的美金'); return; }
-  RUN().withSuccessHandler(()=>{
-  toast('換匯記好了');
-  document.getElementById('moneyAmount').value='';
-  document.getElementById('moneyUsd').value='';
-  document.getElementById('moneyNote').value='';
-  }).withFailureHandler(e=>toast('失敗：'+e.message)).addForexExchange(amount, note, getDate('moneyDate'), usd);
-  return;
-  }
   const cat = selectedValue('moneyCat');
   if(!type || !cat || !amount){ toast('請把類型、分類、金額都填好喔'); return; }
   let selfEarned = false;
@@ -801,6 +812,34 @@ function submitCash(){
   }).updateForeignCash(currency, amount, note, getDate('cashDate'));
 }
 
+function cashForm(name){
+  document.querySelectorAll('#cashSeg .seg-btn').forEach(b=>b.classList.toggle('on', b.dataset.form === name));
+  document.querySelectorAll('.cash-form').forEach(f=>f.style.display = f.id === 'cashForm-'+name ? 'block' : 'none');
+}
+
+function submitForex(){
+  const twd = document.getElementById('forexTwd').value, usd = document.getElementById('forexUsd').value;
+  if(!twd || !usd){ toast('請填付出的台幣和拿到的美金'); return; }
+  const note = document.getElementById('forexNote').value;
+  RUN().withSuccessHandler(()=>{
+    toast('換匯記好了');
+    ['forexTwd','forexUsd','forexNote'].forEach(id=>document.getElementById(id).value='');
+    loadCashSummary();
+  }).withFailureHandler(e=>toast('失敗：'+e.message)).addForexExchange(twd, note, getDate('forexDate'), usd);
+}
+
+function submitLoan(){
+  const kind = selectedValue('loanKind');
+  const person = document.getElementById('loanPerson').value.trim();
+  const amount = document.getElementById('loanAmount').value;
+  if(!kind || !person || !amount){ toast('請選類型，填對象和金額'); return; }
+  const note = document.getElementById('loanNote').value;
+  RUN().withSuccessHandler(()=>{
+    toast(kind + '記好了');
+    ['loanAmount','loanNote'].forEach(id=>document.getElementById(id).value='');
+  }).withFailureHandler(e=>toast('失敗：'+e.message)).addLoan(kind, person, amount, note, getDate('loanDate'));
+}
+
 function submitDeposit(){
   const amount = document.getElementById('depositAmount').value;
   const kind = selectedValue('depositKind');
@@ -913,6 +952,12 @@ function rpStep(kind, d){
   const i = sel.selectedIndex + d;
   if(!RP || i < 0 || i >= RP[kind].length) return;
   sel.selectedIndex = i; rpShow(kind);
+}
+
+// 點卡片任何地方都會切到這一種（只有一份報表時選單不會觸發 change，箭頭也是灰的，要靠這個）
+function rpActivate(kind){
+  if(document.getElementById('rpCard-'+kind).classList.contains('on')) return;
+  rpShow(kind);
 }
 
 function rpShow(kind){
